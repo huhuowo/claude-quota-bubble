@@ -1,0 +1,38 @@
+﻿<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="额度气泡" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize" Opacity="0" Width="300" Height="460"
+        FontFamily="Segoe UI, Microsoft YaHei UI" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="Grayscale">
+  <!-- 窗口是一块固定大小的透明画布：气泡出没不改变窗口尺寸，就不会闪。透明处鼠标会点穿。 -->
+  <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,6">
+    <StackPanel x:Name="BubbleWrap" Visibility="Collapsed" HorizontalAlignment="Center" RenderTransformOrigin="0.5,1" Margin="0,0,0,2">
+      <StackPanel.LayoutTransform><ScaleTransform x:Name="BubbleSize" ScaleX="1" ScaleY="1"/></StackPanel.LayoutTransform>
+      <StackPanel.RenderTransform><ScaleTransform x:Name="PopT" ScaleX="1" ScaleY="1"/></StackPanel.RenderTransform>
+      <Border x:Name="Bubble" Background="#FFFAF9F5" BorderBrush="#FFE4DFD3" BorderThickness="1.5"
+              CornerRadius="16" Padding="14,11,14,11" MinWidth="176" MaxWidth="248" Cursor="Hand">
+        <Border.RenderTransform><TranslateTransform x:Name="BubbleShift" X="0"/></Border.RenderTransform>
+        <Border.Effect><DropShadowEffect BlurRadius="16" ShadowDepth="3" Direction="270" Opacity="0.12" Color="#2A2118"/></Border.Effect>
+        <StackPanel x:Name="BubbleContent"/>
+      </Border>
+      <Path x:Name="BubbleTail" Data="M0,0 L9,10 L18,0" Fill="#FFFAF9F5" Stroke="#FFE4DFD3" StrokeThickness="1.5"
+            HorizontalAlignment="Center" Margin="0,-2,0,0"/>
+    </StackPanel>
+    <Grid x:Name="CharHost" Cursor="Hand" HorizontalAlignment="Center" Background="Transparent" RenderTransformOrigin="0.5,1">
+      <Grid.RenderTransform>
+        <TransformGroup>
+          <ScaleTransform x:Name="Squash" ScaleX="1" ScaleY="1"/>
+          <RotateTransform x:Name="Shake" Angle="0"/>
+          <TranslateTransform x:Name="Lift" X="0" Y="0"/>
+        </TransformGroup>
+      </Grid.RenderTransform>
+      <Grid x:Name="BreathHost" RenderTransformOrigin="0.5,1">
+        <Grid.RenderTransform><ScaleTransform x:Name="Breath" ScaleX="1" ScaleY="1"/></Grid.RenderTransform>
+        <Image x:Name="CharA" RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Bottom"/>
+        <Image x:Name="CharB" RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Bottom" Opacity="0"/>
+        <Border x:Name="Placeholder" CornerRadius="999" Background="#FFD97757" Visibility="Collapsed" VerticalAlignment="Bottom">
+          <TextBlock Text="额度" Foreground="White" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+      </Grid>
+    </Grid>
+  </StackPanel>
+</Window>

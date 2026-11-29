@@ -1,0 +1,12 @@
+# 本地生成物与个人素材不进仓库（自带角色、图标、文档图除外）
+*.png
+*.jpg
+*.jpeg
+*.gif
+!app/icons/*.png
+!app/characters/**/*.png
+!docs/*.png
+*.exe
+*.dll
+*.log
+release/

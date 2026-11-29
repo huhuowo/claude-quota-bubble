@@ -1,0 +1,162 @@
+﻿<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="额度气泡 · 设置" Width="620" Height="560" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ResizeMode="NoResize" WindowStartupLocation="CenterScreen" ShowInTaskbar="True" Topmost="True"
+        FontFamily="Segoe UI, Microsoft YaHei UI" TextOptions.TextFormattingMode="Display">
+  <Border Margin="18" CornerRadius="16" Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1">
+    <Border.Effect><DropShadowEffect BlurRadius="26" ShadowDepth="4" Direction="270" Opacity="0.14" Color="#2A2118"/></Border.Effect>
+    <Grid>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Grid x:Name="TitleBar" Background="Transparent" Margin="24,16,14,8">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Image x:Name="TitleIcon" Width="22" Height="22" Margin="0,0,10,0" VerticalAlignment="Center"/>
+          <TextBlock Text="额度气泡" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource Strong}" VerticalAlignment="Center"/>
+          <TextBlock Text="设置" FontSize="13" Foreground="{StaticResource Muted}" VerticalAlignment="Bottom" Margin="8,0,0,2"/>
+        </StackPanel>
+        <Button x:Name="CloseBtn" Style="{StaticResource Close}" HorizontalAlignment="Right" ToolTip="关闭"/>
+      </Grid>
+      <Grid Grid.Row="1" Margin="14,2,14,0">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="136"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <ListBox x:Name="Nav" Background="Transparent" BorderThickness="0" ItemContainerStyle="{StaticResource Nav}" Margin="0,2,10,0"
+                 FocusVisualStyle="{x:Null}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListBoxItem Content="外观" Tag="PageLook" IsSelected="True"/>
+          <ListBoxItem Content="角色与表情" Tag="PageChar"/>
+          <ListBoxItem Content="说话与语录" Tag="PageQuote"/>
+          <ListBoxItem Content="气泡与提醒" Tag="PageBubble"/>
+          <ListBoxItem Content="声音" Tag="PageSound"/>
+          <ListBoxItem Content="位置" Tag="PagePlace"/>
+        </ListBox>
+        <Border Grid.Column="1" Background="{StaticResource Surface}" CornerRadius="12" BorderBrush="{StaticResource Line}" BorderThickness="1">
+          <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" Padding="22,18,22,18">
+            <Grid>
+              <!-- 外观 -->
+              <StackPanel x:Name="PageLook">
+                <TextBlock Text="外观" Style="{StaticResource H}"/>
+                <DockPanel><TextBlock x:Name="ScaleVal" DockPanel.Dock="Right" Style="{StaticResource Value}"/><TextBlock Text="人物大小" Style="{StaticResource Label}"/></DockPanel>
+                <Slider x:Name="ScaleSl" Style="{StaticResource QSlider}" Minimum="0.4" Maximum="2.5" TickFrequency="0.05"/>
+                <Border Background="{StaticResource Sunken}" CornerRadius="10" Padding="2" HorizontalAlignment="Left" Margin="0,4,0,16">
+                  <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="P1" Style="{StaticResource Seg}" Content="小" Tag="0.75" GroupName="preset"/>
+                    <RadioButton x:Name="P2" Style="{StaticResource Seg}" Content="标准" Tag="1" GroupName="preset"/>
+                    <RadioButton x:Name="P3" Style="{StaticResource Seg}" Content="大" Tag="1.4" GroupName="preset"/>
+                    <RadioButton x:Name="P4" Style="{StaticResource Seg}" Content="特大" Tag="1.9" GroupName="preset"/>
+                  </StackPanel>
+                </Border>
+                <DockPanel><TextBlock x:Name="BubbleVal" DockPanel.Dock="Right" Style="{StaticResource Value}"/><TextBlock Text="气泡大小" Style="{StaticResource Label}"/></DockPanel>
+                <Slider x:Name="BubbleSl" Style="{StaticResource QSlider}" Minimum="0.7" Maximum="1.8" TickFrequency="0.05" Margin="0,0,0,12"/>
+                <DockPanel><TextBlock x:Name="OpacityVal" DockPanel.Dock="Right" Style="{StaticResource Value}"/><TextBlock Text="不透明度" Style="{StaticResource Label}"/></DockPanel>
+                <Slider x:Name="OpacitySl" Style="{StaticResource QSlider}" Minimum="0.3" Maximum="1" TickFrequency="0.05" Margin="0,0,0,12"/>
+                <Border Style="{StaticResource Divider}"/>
+                <DockPanel Margin="0,0,0,8"><CheckBox x:Name="BreathCk" DockPanel.Dock="Right" Style="{StaticResource Switch}" VerticalAlignment="Center"/>
+                  <StackPanel Margin="0,0,16,0"><TextBlock Text="待机呼吸" Style="{StaticResource Label}"/><TextBlock Text="静止时轻轻起伏，关闭更省电" Style="{StaticResource Hint}"/></StackPanel></DockPanel>
+                <Border Style="{StaticResource TipBox}"><TextBlock Text="提示：鼠标移到角色上，按住 Ctrl 滚动滚轮也能随时缩放" Style="{StaticResource Hint}" Margin="0"/></Border>
+              </StackPanel>
+
+              <!-- 角色与表情 -->
+              <StackPanel x:Name="PageChar" Visibility="Collapsed">
+                <TextBlock Text="角色与表情" Style="{StaticResource H}"/>
+                <WrapPanel x:Name="CharList"/>
+                <WrapPanel Margin="0,2,0,4">
+                  <Button x:Name="NewCharBtn" Style="{StaticResource Ghost}" Content="从图片新建角色…"/>
+                  <Button x:Name="OpenCharBtn" Style="{StaticResource Ghost}" Content="打开角色文件夹"/>
+                </WrapPanel>
+                <Border Style="{StaticResource Divider}"/>
+                <TextBlock x:Name="ExprTitle" Text="表情" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource Ink}" Margin="0,0,0,2"/>
+                <TextBlock Text="不同状态会自动切换对应表情；未设置的状态沿用「平时」" Style="{StaticResource Hint}" Margin="0,0,0,10"/>
+                <StackPanel x:Name="ExprList"/>
+              </StackPanel>
+
+              <!-- 说话与语录 -->
+              <StackPanel x:Name="PageQuote" Visibility="Collapsed">
+                <TextBlock Text="说话与语录" Style="{StaticResource H}"/>
+                <TextBlock Text="主动说话" Style="{StaticResource Label}" Margin="0,0,0,6"/>
+                <Border Background="{StaticResource Sunken}" CornerRadius="10" Padding="2" HorizontalAlignment="Left" Margin="0,0,0,12">
+                  <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="F0" Style="{StaticResource Seg}" Content="不说" Tag="0" GroupName="freq"/>
+                    <RadioButton x:Name="F1" Style="{StaticResource Seg}" Content="偶尔" Tag="45" GroupName="freq"/>
+                    <RadioButton x:Name="F2" Style="{StaticResource Seg}" Content="常常" Tag="20" GroupName="freq"/>
+                    <RadioButton x:Name="F3" Style="{StaticResource Seg}" Content="话痨" Tag="6" GroupName="freq"/>
+                  </StackPanel>
+                </Border>
+                <DockPanel><TextBlock x:Name="AutoVal" DockPanel.Dock="Right" Style="{StaticResource Value}"/><TextBlock Text="自定义间隔" Style="{StaticResource Label}"/></DockPanel>
+                <Slider x:Name="AutoSl" Style="{StaticResource QSlider}" Minimum="3" Maximum="120" TickFrequency="1" Margin="0,0,0,10"/>
+                <DockPanel Margin="0,0,0,6"><CheckBox x:Name="QuietCk" DockPanel.Dock="Right" Style="{StaticResource Switch}" VerticalAlignment="Center"/>
+                  <StackPanel Margin="0,0,16,0"><TextBlock Text="夜里少说话" Style="{StaticResource Label}"/><TextBlock Text="凌晨 1 点到早上 6 点不主动冒泡" Style="{StaticResource Hint}"/></StackPanel></DockPanel>
+                <Border Style="{StaticResource Divider}" Margin="0,10,0,14"/>
+                <DockPanel Margin="0,0,0,6"><TextBlock x:Name="QuoteCount" DockPanel.Dock="Right" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0"/><TextBlock Text="编辑语录" Style="{StaticResource Label}"/></DockPanel>
+                <Border Background="{StaticResource Sunken}" CornerRadius="10" Padding="4" Margin="0,0,0,8"><WrapPanel x:Name="GroupList"/></Border>
+                <TextBlock x:Name="GroupHint" Style="{StaticResource Hint}" Margin="0,0,0,6"/>
+                <TextBox x:Name="QuoteBox" Style="{StaticResource Editor}" Height="170"/>
+                <WrapPanel Margin="0,10,0,0">
+                  <Button x:Name="SaveQuoteBtn" Style="{StaticResource Ghost}" Content="保存这一组"/>
+                  <Button x:Name="TestQuoteBtn" Style="{StaticResource Ghost}" Content="试说这一组"/>
+                  <Button x:Name="EditQuoteBtn" Style="{StaticResource Ghost}" Content="用记事本打开全部"/>
+                </WrapPanel>
+              </StackPanel>
+
+              <!-- 气泡与提醒 -->
+              <StackPanel x:Name="PageBubble" Visibility="Collapsed">
+                <TextBlock Text="气泡与提醒" Style="{StaticResource H}"/>
+                <TextBlock Text="额度刷新" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" Margin="0,0,0,8"/>
+                <DockPanel Margin="0,0,0,8"><CheckBox x:Name="RefreshCk" DockPanel.Dock="Right" Style="{StaticResource Switch}" VerticalAlignment="Center"/>
+                  <StackPanel Margin="0,0,16,0"><TextBlock Text="自动刷新额度" Style="{StaticResource Label}"/><TextBlock Text="定时让 Claude Code 报一次额度（本地命令，不调用模型、不花额度）" Style="{StaticResource Hint}"/></StackPanel></DockPanel>
+                <DockPanel><TextBlock x:Name="RefreshVal" DockPanel.Dock="Right" Style="{StaticResource Value}"/><TextBlock Text="刷新间隔" Style="{StaticResource Label}"/></DockPanel>
+                <Slider x:Name="RefreshSl" Style="{StaticResource QSlider}" Minimum="2" Maximum="60" TickFrequency="1" Margin="0,0,0,6"/>
+                <Button x:Name="RefreshNowBtn" Style="{StaticResource Ghost}" Content="现在刷新" HorizontalAlignment="Left" Margin="0,4,0,8"/>
+                <Border Style="{StaticResource Divider}"/>
+                <TextBlock Text="Claude Code 提醒" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" Margin="0,0,0,8"/>
+                <DockPanel Margin="0,0,0,8"><CheckBox x:Name="AskCk" DockPanel.Dock="Right" Style="{StaticResource Switch}" VerticalAlignment="Center"/>
+                  <StackPanel Margin="0,0,16,0"><TextBlock Text="需要批准时提醒" Style="{StaticResource Label}"/><TextBlock Text="Claude Code 请求权限或等你回复时，冒一个琥珀色气泡并响一声" Style="{StaticResource Hint}"/></StackPanel></DockPanel>
+                <DockPanel Margin="0,0,0,8"><CheckBox x:Name="DoneCk" DockPanel.Dock="Right" Style="{StaticResource Switch}" VerticalAlignment="Center"/>
+                  <StackPanel Margin="0,0,16,0"><TextBlock Text="任务完成时提醒" Style="{StaticResource Label}"/><TextBlock Text="一轮回复结束时，冒一个绿色气泡并响一声" Style="{StaticResource Hint}"/></StackPanel></DockPanel>
+                <WrapPanel Margin="0,2,0,6"><Button x:Name="TestAskBtn" Style="{StaticResource Ghost}" Content="试一下：批准提醒"/><Button x:Name="TestDoneBtn" Style="{StaticResource Ghost}" Content="试一下：完成提醒"/></WrapPanel>
+                <Border Style="{StaticResource Divider}"/>
+                <TextBlock Text="气泡与低额度" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Muted}" Margin="0,0,0,8"/>
+                <DockPanel><TextBlock x:Name="HideVal" DockPanel.Dock="Right" Style="{StaticResource Value}"/><TextBlock Text="气泡自动收起" Style="{StaticResource Label}"/></DockPanel>
+                <Slider x:Name="HideSl" Style="{StaticResource QSlider}" Minimum="0" Maximum="30" TickFrequency="1" Margin="0,0,0,12"/>
+                <DockPanel><TextBlock x:Name="WarnVal" DockPanel.Dock="Right" Style="{StaticResource Value}"/><TextBlock Text="低额度提醒" Style="{StaticResource Label}"/></DockPanel>
+                <Slider x:Name="WarnSl" Style="{StaticResource QSlider}" Minimum="0" Maximum="50" TickFrequency="5" Margin="0,0,0,12"/>
+                <Border Style="{StaticResource TipBox}"><TextBlock Text="额度低于提醒线时，她会主动冒泡、晃一下并播提醒音；每个额度窗口每个周期只提醒一次" Style="{StaticResource Hint}" Margin="0"/></Border>
+              </StackPanel>
+
+              <!-- 声音 -->
+              <StackPanel x:Name="PageSound" Visibility="Collapsed">
+                <TextBlock Text="声音" Style="{StaticResource H}"/>
+                <DockPanel Margin="0,0,0,12"><CheckBox x:Name="SoundCk" DockPanel.Dock="Right" Style="{StaticResource Switch}" VerticalAlignment="Center"/><TextBlock Text="开启音效" Style="{StaticResource Label}"/></DockPanel>
+                <DockPanel><TextBlock x:Name="VolVal" DockPanel.Dock="Right" Style="{StaticResource Value}"/><TextBlock Text="音量" Style="{StaticResource Label}"/></DockPanel>
+                <Slider x:Name="VolSl" Style="{StaticResource QSlider}" Minimum="0" Maximum="1" TickFrequency="0.05" Margin="0,0,0,12"/>
+                <TextBlock Text="音效组" Style="{StaticResource Label}" Margin="0,0,0,6"/>
+                <Border Background="{StaticResource Sunken}" CornerRadius="10" Padding="2" HorizontalAlignment="Left" Margin="0,0,0,14">
+                  <WrapPanel x:Name="SetList"/>
+                </Border>
+                <TextBlock Text="试听" Style="{StaticResource Label}" Margin="0,0,0,6"/>
+                <WrapPanel x:Name="TryList" Margin="0,0,0,4"/>
+                <Border Style="{StaticResource Divider}"/>
+                <TextBlock Text="替换单个音效（支持 wav / mp3）" Style="{StaticResource Label}" Margin="0,0,0,6"/>
+                <WrapPanel x:Name="ImportList"/>
+                <Button x:Name="OpenSoundBtn" Style="{StaticResource Ghost}" Content="打开「我的音效」文件夹" HorizontalAlignment="Left" Margin="0,4,0,0"/>
+              </StackPanel>
+
+              <!-- 位置 -->
+              <StackPanel x:Name="PagePlace" Visibility="Collapsed">
+                <TextBlock Text="位置" Style="{StaticResource H}"/>
+                <Border Background="{StaticResource Sunken}" CornerRadius="10" Padding="2" HorizontalAlignment="Left" Margin="0,0,0,8">
+                  <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="PlaceDesk" Style="{StaticResource Seg}" Content="整个桌面" GroupName="place"/>
+                    <RadioButton x:Name="PlaceClaude" Style="{StaticResource Seg}" Content="跟随 Claude 窗口" GroupName="place"/>
+                  </StackPanel>
+                </Border>
+                <TextBlock x:Name="PlaceHint" Style="{StaticResource Hint}" Margin="0,0,0,14"/>
+                <Border Style="{StaticResource Divider}"/>
+                <DockPanel Margin="0,0,0,14"><CheckBox x:Name="TopCk" DockPanel.Dock="Right" Style="{StaticResource Switch}" VerticalAlignment="Center"/>
+                  <StackPanel Margin="0,0,16,0"><TextBlock Text="始终置顶" Style="{StaticResource Label}"/><TextBlock Text="仅在「整个桌面」模式生效；跟随 Claude 窗口时与窗口保持同一层级" Style="{StaticResource Hint}"/></StackPanel></DockPanel>
+                <Button x:Name="ResetPosBtn" Style="{StaticResource Ghost}" Content="回到默认位置" HorizontalAlignment="Left"/>
+              </StackPanel>
+            </Grid>
+          </ScrollViewer>
+        </Border>
+      </Grid>
+      <TextBlock Grid.Row="2" Text="额度气泡 v0.4 · 只与本机 Claude Code 协作，不读凭据、不直接联网" FontSize="11" Foreground="{StaticResource Muted}" Margin="26,10,24,14"/>
+    </Grid>
+  </Border>
+</Window>

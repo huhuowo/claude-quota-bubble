@@ -1,0 +1,9 @@
+{
+  "name": "quota-bubble",
+  "version": "0.4.2",
+  "description": "把 Claude 套餐的 5 小时 / 7 天额度百分比写到本机文件，给桌面气泡挂件读取。只读额度，不读凭据、不读对话、不联网。",
+  "author": {
+    "name": "Claude"
+  },
+  "license": "MIT"
+}
