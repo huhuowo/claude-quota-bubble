@@ -1,4 +1,4 @@
-# 额度气泡 quota-bubble
+# 额度气泡 claude-quota-bubble
 
 [简体中文](./README.md) · [English](./README.en.md)
 
