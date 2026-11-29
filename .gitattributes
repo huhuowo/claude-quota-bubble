@@ -1,2 +1,9 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Windows 脚本必须是 CRLF，否则 cmd 可能读错
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.vbs text eol=crlf
+*.xaml text eol=crlf
+*.cs text eol=crlf
+quotes.txt text eol=crlf
