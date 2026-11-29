@@ -13,6 +13,7 @@ $QuotesPath = Join-Path $AppHome 'quotes.txt'
 $LogPath    = Join-Path $AppHome 'widget.log'
 $SoundDir   = Join-Path $AppHome 'sounds'       # 内置音效组（安装时覆盖）
 $MySoundDir = Join-Path $AppHome 'my-sounds'    # 用户自己的音效组（安装时不动）
+$StartupLnk = Join-Path ([Environment]::GetFolderPath('Startup')) '额度气泡.lnk'   # 开机自启快捷方式（和安装器用同一个名字）
 $CharRoot   = Join-Path $AppHome 'characters'   # 角色：每个子文件夹一个角色，里面按状态放图
 New-Item -ItemType Directory -Force $AppHome, $CharRoot | Out-Null
 
@@ -901,6 +902,17 @@ function Hide-For([int]$minutes) { Hide-Bubble; $script:HiddenUntil = (Get-Date)
 $script:Ui = $null
 $script:Syncing = $false
 function Pct($v) { '{0}%' -f [math]::Round([double]$v * 100) }
+# 开机自启：只在用户自己拨开关时创建或删除快捷方式
+function Set-Autostart([bool]$on) {
+  if ($on) {
+    $exe = Join-Path $AppHome 'QuotaBubble.exe'
+    $sh = New-Object -ComObject WScript.Shell; $s = $sh.CreateShortcut($StartupLnk)
+    if (Test-Path $exe) { $s.TargetPath = $exe; $s.Arguments = '' }
+    else { $s.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'; $s.Arguments = '"' + (Join-Path $AppHome 'launch-hidden.vbs') + '"' }
+    $s.WorkingDirectory = $AppHome; $s.Description = '额度气泡'; $s.IconLocation = (Join-Path $AppHome 'icon.ico'); $s.Save()
+    Write-Log 'autostart on'
+  } elseif (Test-Path $StartupLnk) { Remove-Item $StartupLnk -Force; Write-Log 'autostart off' }
+}
 function Sync-Settings {
   if (-not $script:Ui) { return }
   $u = $script:Ui; $c = $script:Cfg
@@ -927,6 +939,7 @@ function Sync-Settings {
     $u.WarnSl.Value = [double]$c.lowWarnPercent; $u.WarnVal.Text = $(if ([double]$c.lowWarnPercent -le 0) { '关闭' } else { "低于 $($c.lowWarnPercent)%" })
     $u.PlaceDesk.IsChecked = ($c.placement -ne 'claude'); $u.PlaceClaude.IsChecked = ($c.placement -eq 'claude')
     $u.TopCk.IsChecked = [bool]$c.topmost; $u.TopCk.IsEnabled = ($c.placement -ne 'claude')
+    $u.StartCk.IsChecked = (Test-Path $StartupLnk)
     $u.PlaceHint.Text = switch ($script:HostState) {
       'attached' { '已吸附到 Claude 窗口：随窗口移动和最小化，拖到窗口边缘会停住，拖动角色可调整相对位置' }
       'missing'  { '没找到 Claude 桌面版窗口，打开它之后会自动吸附过去' }
@@ -1019,7 +1032,7 @@ function Open-Settings {
   $u = @{ Win = $sw }
   foreach ($n in 'TitleBar', 'CloseBtn', 'Nav', 'PageLook', 'PageChar', 'PageSound', 'PageBubble', 'PagePlace', 'ScaleSl', 'ScaleVal', 'P1', 'P2', 'P3', 'P4', 'BubbleSl', 'BubbleVal', 'OpacitySl', 'OpacityVal', 'BreathCk',
                  'CharList', 'NewCharBtn', 'OpenCharBtn', 'ExprTitle', 'ExprList', 'SoundCk', 'VolSl', 'VolVal', 'SetList', 'TryList', 'ImportList', 'OpenSoundBtn',
-                 'HideSl', 'HideVal', 'AutoSl', 'AutoVal', 'WarnSl', 'WarnVal', 'EditQuoteBtn', 'TestQuoteBtn', 'PlaceDesk', 'PlaceClaude', 'PlaceHint', 'TopCk', 'ResetPosBtn',
+                 'HideSl', 'HideVal', 'AutoSl', 'AutoVal', 'WarnSl', 'WarnVal', 'EditQuoteBtn', 'TestQuoteBtn', 'PlaceDesk', 'PlaceClaude', 'PlaceHint', 'TopCk', 'ResetPosBtn', 'StartCk',
                  'PageQuote', 'F0', 'F1', 'F2', 'F3', 'QuietCk', 'QuoteCount', 'GroupList', 'GroupHint', 'QuoteBox', 'SaveQuoteBtn', 'TitleIcon', 'Scroller', 'RefreshCk', 'RefreshSl', 'RefreshVal', 'RefreshNowBtn', 'AskCk', 'DoneCk', 'TestAskBtn', 'TestDoneBtn') {
     $u[$n] = $sw.FindName($n)
   }
@@ -1092,6 +1105,7 @@ function Open-Settings {
   # 位置
   $u.PlaceDesk.Add_Checked({ if ($script:Syncing) { return }; Invoke-Safe 'place' { $script:Cfg.placement = 'desktop'; Save-Config; Apply-Placement; Sync-Settings } })
   $u.PlaceClaude.Add_Checked({ if ($script:Syncing) { return }; Invoke-Safe 'place' { $script:Cfg.placement = 'claude'; Save-Config; Apply-Placement; Sync-Settings } })
+  $u.StartCk.Add_Click({ param($s, $e) Invoke-Safe 'autostart' { Set-Autostart ([bool]$s.IsChecked); Sync-Settings } })
   $u.TopCk.Add_Click({ param($s, $e) Invoke-Safe 'top' { $script:Cfg.topmost = [bool]$s.IsChecked; Save-Config; if ($script:Cfg.placement -ne 'claude') { $win.Topmost = [bool]$script:Cfg.topmost } } })
   $u.ResetPosBtn.Add_Click({ Invoke-Safe 'reset-pos' {
     if ($script:Cfg.placement -eq 'claude') { $script:Follower.OffX = 150; $script:Follower.OffY = 120; $script:Follower.Sync(); $script:Cfg.hostOffX = 150; $script:Cfg.hostOffY = 120; Save-Config }
@@ -1162,7 +1176,7 @@ $win.Add_Loaded({
     Load-Sounds; [void](Read-State); Update-Tooltip
     $five = Get-Windows | Where-Object { $_.key -eq 'five_hour' } | Select-Object -First 1; if ($five) { $script:PrevFiveUsed = 100 - $five.remaining }
     Restore-DesktopPosition; Apply-Placement
-    Sync-NotifyFlags; Start-Breathing; $Poll.Start(); $Slow.Start(); $LiveTimer.Start(); $EventTimer.Start(); if ([bool]$script:Cfg.autoRefresh) { Start-UsageRefresh }; Write-Log 'widget started (v0.4.2)'
+    Sync-NotifyFlags; Start-Breathing; $Poll.Start(); $Slow.Start(); $LiveTimer.Start(); $EventTimer.Start(); if ([bool]$script:Cfg.autoRefresh) { Start-UsageRefresh }; Write-Log 'widget started (v0.4.3)'
   }
 })
 $win.Add_Closed({ try { Save-Position } catch {}; foreach ($t in @($Poll, $Slow, $LiveTimer, $EventTimer, $RefreshTimer, $HideTimer, $SaveTimer)) { try { $t.Stop() } catch {} }; Stop-Refresh $script:Refresh; $script:Refresh = $null; Close-Sounds; if ($script:Follower) { $script:Follower.Dispose() }; if ($script:Ui) { $script:Ui.Win.Close() }; try { $script:Mutex.ReleaseMutex() } catch {}; Write-Log 'widget closed' })

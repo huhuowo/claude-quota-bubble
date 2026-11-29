@@ -151,12 +151,15 @@
                 <DockPanel Margin="0,0,0,14"><CheckBox x:Name="TopCk" DockPanel.Dock="Right" Style="{StaticResource Switch}" VerticalAlignment="Center"/>
                   <StackPanel Margin="0,0,16,0"><TextBlock Text="始终置顶" Style="{StaticResource Label}"/><TextBlock Text="仅在「整个桌面」模式生效；跟随 Claude 窗口时与窗口保持同一层级" Style="{StaticResource Hint}"/></StackPanel></DockPanel>
                 <Button x:Name="ResetPosBtn" Style="{StaticResource Ghost}" Content="回到默认位置" HorizontalAlignment="Left"/>
+                <Border Style="{StaticResource Divider}" Margin="0,16,0,16"/>
+                <DockPanel><CheckBox x:Name="StartCk" DockPanel.Dock="Right" Style="{StaticResource Switch}" VerticalAlignment="Center"/>
+                  <StackPanel Margin="0,0,16,0"><TextBlock Text="开机自动启动" Style="{StaticResource Label}"/><TextBlock Text="登录 Windows 后在后台运行。配合「跟随 Claude 窗口」，就是打开 Claude 时她才出现" Style="{StaticResource Hint}" TextWrapping="Wrap"/></StackPanel></DockPanel>
               </StackPanel>
             </Grid>
           </ScrollViewer>
         </Border>
       </Grid>
-      <TextBlock Grid.Row="2" Text="额度气泡 v0.4 · 只与本机 Claude Code 协作，不读凭据、不直接联网" FontSize="11" Foreground="{StaticResource Muted}" Margin="26,10,24,14"/>
+      <TextBlock Grid.Row="2" Text="额度气泡 v0.4.3 · 只与本机 Claude Code 协作，不读凭据、不直接联网" FontSize="11" Foreground="{StaticResource Muted}" Margin="26,10,24,14"/>
     </Grid>
   </Border>
 </Window>
