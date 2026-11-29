@@ -45,4 +45,4 @@
 
 ## 许可
 
-[MIT](LICENSE)。「Claude」是 Anthropic 的商标，这里只用来说明这个工具是给谁用的。
+代码用 [MIT](LICENSE)。`app/characters/` 里的立绘和 `app/icons/`、`docs/` 里的图片不在 MIT 授权范围内，只供本项目使用，请勿单独拿去商用或二次分发。「Claude」是 Anthropic 的商标，这里只用来说明这个工具是给谁用的。
