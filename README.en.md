@@ -1,10 +1,10 @@
 # quota-bubble
 
-[简体中文](README.md) · **English**
+[简体中文](./README.md) · [English](./README.en.md)
 
 A little character that sits in the corner of your Windows desktop and shows **how much of your Claude plan quota is left**. When Claude Code needs your approval, or finishes a reply, she pops up a bubble to let you know.
 
-> Unofficial personal project, not affiliated with Anthropic. The widget's interface and quotes are in Chinese for now.
+> A personal project, not an official Anthropic product and not affiliated with Anthropic. The widget's interface and quotes are in Chinese for now.
 
 ![Seven expressions](docs/expressions.png)
 

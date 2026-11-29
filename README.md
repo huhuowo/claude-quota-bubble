@@ -1,10 +1,10 @@
 # 额度气泡 quota-bubble
 
-**简体中文** · [English](README.en.md)
+[简体中文](./README.md) · [English](./README.en.md)
 
 在 Windows 桌面角落放一个小角色，随时看 **Claude 套餐的额度还剩多少**，Claude Code 需要你批准、或者一轮回复做完时，她会冒个气泡提醒你。
 
-> 非官方个人项目，与 Anthropic 无关。
+> 个人制作，不是 Anthropic 的官方产品，与 Anthropic 没有关联。
 
 ![七种表情](docs/expressions.png)
 
