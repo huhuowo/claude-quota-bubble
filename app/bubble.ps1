@@ -544,17 +544,40 @@ function Apply-Placement {
       $script:Follower.OffX = [int]$script:Cfg.hostOffX; $script:Follower.OffY = [int]$script:Cfg.hostOffY
       if (-not $script:Follower.Attach($h)) { $script:HostState = 'missing'; return }
     }
-    if (-not $win.IsVisible -and -not $script:HiddenUntil) { $win.Show() }
-    $script:HostState = 'attached'
+    Sync-HostVisibility
   } else {
     if ($script:Follower) { $script:Follower.Detach() }
     $helper.Owner = [IntPtr]::Zero
     $win.Topmost = [bool]$script:Cfg.topmost
     if ($script:HostState -ne 'desktop') { Restore-DesktopPosition }
-    if (-not $win.IsVisible -and -not $script:HiddenUntil) { $win.Show() }
+    if (-not $win.IsVisible) { $win.Show() }
     $script:HostState = 'desktop'
   }
 }
+# 跟随 Claude 窗口时，她只在 Claude 窗口真的显示着的时候出现：
+# 最小化、关到托盘（窗口被隐藏但进程还在）、窗口被关掉，她都跟着藏起来，窗口回来她再出来
+function Sync-HostVisibility {
+  if ($script:Follower.HostShown) {
+    if (-not $win.IsVisible) { $win.Show(); $script:Follower.Sync() }
+    $script:HostState = 'attached'
+  } else {
+    if ($win.IsVisible) { Hide-Bubble; $win.Hide() }
+    $script:HostState = 'away'
+  }
+}
+$HostTimer = New-Object Windows.Threading.DispatcherTimer
+$HostTimer.Interval = [TimeSpan]::FromMilliseconds(400)
+$script:HostTick = 0
+$HostTimer.Add_Tick({ Invoke-Safe 'host' {
+  if ($script:Cfg.placement -ne 'claude') { return }
+  if ($script:HostState -eq 'missing') {   # 还没找到 Claude 窗口：每 2 秒找一次（找窗口要遍历进程，别太勤）
+    $script:HostTick = ($script:HostTick + 1) % 5
+    if ($script:HostTick -eq 0) { Apply-Placement }
+    return
+  }
+  if (-not $script:Follower.Alive) { Apply-Placement; return }   # 窗口没了：重新找，找不到就是 missing
+  Sync-HostVisibility
+} })
 
 # ---------- 气泡 ----------
 function Add-Text([string]$text, $brush, [double]$size = 13, [bool]$bold = $false, [double]$top = 0, [string]$font = '') {
@@ -737,7 +760,7 @@ function Show-Notice($n) {
 }
 $NoticeRank = @{ ask = 3; wait = 2; done = 1 }
 function Read-Events {
-  if (-not $win.IsVisible) { return }   # 躲起来或 Claude 窗口没开时先不消费，等能看见了再提（太旧的会被丢掉）
+  if (-not $win.IsVisible) { return }   # Claude 窗口没显示时先不消费，等能看见了再提（太旧的会被丢掉）
   $files = @(Get-ChildItem -LiteralPath $EventDir -ErrorAction SilentlyContinue | Sort-Object Name)
   if ($files.Count -eq 0) { return }
   $best = $null
@@ -889,14 +912,11 @@ $menu = New-Object Windows.Controls.ContextMenu
 [void]$menu.Items.Add((New-MenuItem 'quote' ([string][char]0xE8BD) '说句话' { Show-Bubble 'quote' (Get-Quote (Pick-QuoteGroup)) }))
 [void]$menu.Items.Add((New-Object Windows.Controls.Separator))
 [void]$menu.Items.Add((New-MenuItem 'settings' ([string][char]0xE713) '设置…' { Open-Settings }))
-[void]$menu.Items.Add((New-MenuItem 'hide' ([string][char]0xED1A) '躲起来 10 分钟' { Hide-For 10 }))
 [void]$menu.Items.Add((New-Object Windows.Controls.Separator))
 [void]$menu.Items.Add((New-MenuItem 'exit' ([string][char]0xE7E8) '退出' { $win.Close() }))
 $XCharHost.ContextMenu = $menu
 $XBubble.ContextMenu = $menu
 
-$script:HiddenUntil = $null
-function Hide-For([int]$minutes) { Hide-Bubble; $script:HiddenUntil = (Get-Date).AddMinutes($minutes); $win.Hide() }
 
 # ---------- 设置窗口 ----------
 $script:Ui = $null
@@ -942,6 +962,7 @@ function Sync-Settings {
     $u.StartCk.IsChecked = (Test-Path $StartupLnk)
     $u.PlaceHint.Text = switch ($script:HostState) {
       'attached' { '已吸附到 Claude 窗口：随窗口移动和最小化，拖到窗口边缘会停住，拖动角色可调整相对位置' }
+      'away'     { 'Claude 窗口现在没显示（最小化或关到托盘），她先藏起来，窗口回来她就回来' }
       'missing'  { '没找到 Claude 桌面版窗口，打开它之后会自动吸附过去' }
       default    { '可以放在桌面任何位置，直接拖动角色即可' }
     }
@@ -1150,14 +1171,13 @@ function On-NewState {
 $Slow = New-Object Windows.Threading.DispatcherTimer
 $Slow.Interval = [TimeSpan]::FromSeconds(20)
 $Slow.Add_Tick({ Invoke-Safe 'slow' {
-  if ($script:HiddenUntil -and (Get-Date) -ge $script:HiddenUntil) { $script:HiddenUntil = $null; Apply-Placement; if ($win.IsVisible) { Show-Bubble 'quote' '我回来啦' } }
   if ($script:Cfg.placement -eq 'claude' -and -not $script:Follower.Alive) { Apply-Placement }
   if ($script:Cfg.placement -eq 'claude' -and $script:HostState -eq 'missing') { Apply-Placement }
   if ($script:Ui) { Sync-Settings }
   if (-not $script:Transient) { Update-Expression }
   if ([bool]$script:Cfg.autoRefresh -and ((Get-Date) - $script:LastRefreshAt).TotalMinutes -ge [double]$script:Cfg.refreshMinutes) { Start-UsageRefresh }
   $quiet = [bool]$script:Cfg.quietNight -and ((Get-Date).Hour -ge 1) -and ((Get-Date).Hour -lt 6)
-  if ([bool]$script:Cfg.autoQuote -and -not $quiet -and $script:Mode -eq 'hidden' -and $win.IsVisible -and -not $script:HiddenUntil) {
+  if ([bool]$script:Cfg.autoQuote -and -not $quiet -and $script:Mode -eq 'hidden' -and $win.IsVisible) {
     if (((Get-Date) - $script:LastBubbleAt).TotalMinutes -ge [double]$script:Cfg.autoQuoteMinutes) { Show-Bubble 'quote' (Get-Quote (Pick-QuoteGroup)) }
   }
 } })
@@ -1176,10 +1196,10 @@ $win.Add_Loaded({
     Load-Sounds; [void](Read-State); Update-Tooltip
     $five = Get-Windows | Where-Object { $_.key -eq 'five_hour' } | Select-Object -First 1; if ($five) { $script:PrevFiveUsed = 100 - $five.remaining }
     Restore-DesktopPosition; Apply-Placement
-    Sync-NotifyFlags; Start-Breathing; $Poll.Start(); $Slow.Start(); $LiveTimer.Start(); $EventTimer.Start(); if ([bool]$script:Cfg.autoRefresh) { Start-UsageRefresh }; Write-Log 'widget started (v0.4.3)'
+    Sync-NotifyFlags; Start-Breathing; $Poll.Start(); $Slow.Start(); $HostTimer.Start(); $LiveTimer.Start(); $EventTimer.Start(); if ([bool]$script:Cfg.autoRefresh) { Start-UsageRefresh }; Write-Log 'widget started (v0.4.4)'
   }
 })
-$win.Add_Closed({ try { Save-Position } catch {}; foreach ($t in @($Poll, $Slow, $LiveTimer, $EventTimer, $RefreshTimer, $HideTimer, $SaveTimer)) { try { $t.Stop() } catch {} }; Stop-Refresh $script:Refresh; $script:Refresh = $null; Close-Sounds; if ($script:Follower) { $script:Follower.Dispose() }; if ($script:Ui) { $script:Ui.Win.Close() }; try { $script:Mutex.ReleaseMutex() } catch {}; Write-Log 'widget closed' })
+$win.Add_Closed({ try { Save-Position } catch {}; foreach ($t in @($Poll, $Slow, $HostTimer, $LiveTimer, $EventTimer, $RefreshTimer, $HideTimer, $SaveTimer)) { try { $t.Stop() } catch {} }; Stop-Refresh $script:Refresh; $script:Refresh = $null; Close-Sounds; if ($script:Follower) { $script:Follower.Dispose() }; if ($script:Ui) { $script:Ui.Win.Close() }; try { $script:Mutex.ReleaseMutex() } catch {}; Write-Log 'widget closed' })
 
 $ErrorActionPreference = 'Continue'
 try {

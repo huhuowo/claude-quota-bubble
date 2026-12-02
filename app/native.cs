@@ -11,7 +11,7 @@ public static class QBNative {
   [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
   [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int i, int v);
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
-  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
@@ -94,6 +94,8 @@ public sealed class QBFollower : IDisposable {
   public void Detach() { Unhook(); Host = IntPtr.Zero; }
   void Unhook() { if (hook != IntPtr.Zero) { UnhookWinEvent(hook); hook = IntPtr.Zero; } }
   public bool Alive { get { return Host != IntPtr.Zero && hook != IntPtr.Zero && QBNative.IsWindow(Host); } }
+  // 宿主窗口此刻是否真的显示在桌面上：被隐藏（关到托盘）或最小化都算不显示
+  public bool HostShown { get { return Alive && QBNative.IsWindowVisible(Host) && !QBNative.IsIconic(Host); } }
 
   // 用户拖完之后，记下新的相对位置
   public void Capture() {

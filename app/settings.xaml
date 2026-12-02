@@ -159,7 +159,7 @@
           </ScrollViewer>
         </Border>
       </Grid>
-      <TextBlock Grid.Row="2" Text="额度气泡 v0.4.3 · 只与本机 Claude Code 协作，不读凭据、不直接联网" FontSize="11" Foreground="{StaticResource Muted}" Margin="26,10,24,14"/>
+      <TextBlock Grid.Row="2" Text="额度气泡 v0.4.4 · 只与本机 Claude Code 协作，不读凭据、不直接联网" FontSize="11" Foreground="{StaticResource Muted}" Margin="26,10,24,14"/>
     </Grid>
   </Border>
 </Window>
