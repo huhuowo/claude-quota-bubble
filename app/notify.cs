@@ -11,7 +11,7 @@ using System.Threading;
 using System.Web.Script.Serialization;
 
 [assembly: System.Reflection.AssemblyTitle("额度气泡 · 提醒转发")]
-[assembly: System.Reflection.AssemblyVersion("0.4.1.0")]
+[assembly: System.Reflection.AssemblyVersion("0.4.5.0")]
 
 static class QuotaBubbleNotify {
   const int MaxInput = 256 * 1024;
@@ -24,6 +24,8 @@ static class QuotaBubbleNotify {
   static void Run(string[] args) {
     string kind = args.Length > 0 ? args[0] : "";
     if (kind != "notify" && kind != "stop") return;
+    // 挂件自己起的「刷新额度」会话：挂件启动它时带上这个环境变量，钩子会继承下来
+    if (Environment.GetEnvironmentVariable("QUOTA_BUBBLE_REFRESH") == "1") return;
 
     // 挂件没开就不攒事件
     Mutex m;
@@ -44,9 +46,8 @@ static class QuotaBubbleNotify {
     outp["kind"] = kind;
     outp["at"] = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds;
     string cwd = Str(ev, "cwd");
-    string tmp = Path.GetTempPath().TrimEnd('\\');
-    if (cwd != null && string.Equals(cwd.TrimEnd('\\'), tmp, StringComparison.OrdinalIgnoreCase)) return;   // 挂件自己刷新额度的会话
-    outp["project"] = Short(cwd != null ? Path.GetFileName(cwd.TrimEnd('\\')) : "", 24);
+    if (IsTempDir(cwd)) return;   // 挂件自己刷新额度的会话（旧版挂件没有环境变量，靠工作目录认）
+    outp["project"] = Short(FolderName(cwd), 24);
     if (kind == "stop") {
       object a; if (ev.TryGetValue("stop_hook_active", out a) && a is bool && (bool)a) return;
     } else {
@@ -88,6 +89,27 @@ static class QuotaBubbleNotify {
     th.IsBackground = true; th.Start();
     if (!th.Join(timeoutMs)) return null;
     return result;
+  }
+  static readonly char[] Seps = { '\\', '/' };
+  // 项目文件夹名：兼容 C:\a\b\、/c/a/b 这类写法；路径里有怪字符也不至于整条提醒丢掉
+  static string FolderName(string cwd) {
+    if (string.IsNullOrEmpty(cwd)) return "";
+    string t = cwd.TrimEnd(Seps);
+    int i = t.LastIndexOfAny(Seps);
+    return i >= 0 ? t.Substring(i + 1) : t;
+  }
+  static string Norm(string p) {
+    if (string.IsNullOrEmpty(p)) return null;
+    try { return Path.GetFullPath(p).TrimEnd(Seps); } catch { return p.TrimEnd(Seps); }
+  }
+  // TMP 和 TEMP 可能指向不同文件夹，挨个比
+  static bool IsTempDir(string cwd) {
+    string c = Norm(cwd); if (c == null) return false;
+    foreach (string t in new[] { Path.GetTempPath(), Environment.GetEnvironmentVariable("TEMP"), Environment.GetEnvironmentVariable("TMP") }) {
+      string n = Norm(t);
+      if (n != null && string.Equals(c, n, StringComparison.OrdinalIgnoreCase)) return true;
+    }
+    return false;
   }
   static string Str(Dictionary<string, object> d, string k) { object v; return d.TryGetValue(k, out v) ? v as string : null; }
   static string Short(string s, int n) { if (string.IsNullOrEmpty(s)) return ""; return s.Length <= n ? s : s.Substring(0, n) + "…"; }

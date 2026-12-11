@@ -243,15 +243,45 @@ function Select-Character {
 $script:State = $null
 $script:StateStamp = [datetime]::MinValue
 $script:PrevFiveUsed = $null
+$script:StateRetry = 0                  # 读 state.json 撞上正在写 / 被占用时，快定时器再试几次
+$script:BadStamp = [datetime]::MinValue
+# 数字和时间戳都可能缺、是字符串、是 NaN，统一在这里挡住
+function ConvertTo-Num($v) {
+  if ($null -eq $v -or $v -is [bool]) { return $null }
+  $d = 0.0
+  if ($v -is [string]) {
+    if (-not [double]::TryParse($v.Trim(), [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$d)) { return $null }
+  } else { try { $d = [double]$v } catch { return $null } }
+  if ([double]::IsNaN($d) -or [double]::IsInfinity($d)) { return $null }
+  return $d
+}
+function ConvertTo-Epoch($v) {
+  $d = ConvertTo-Num $v
+  if ($null -eq $d -or $d -le 0) { return $null }
+  if ($d -gt 1e12) { $d = $d / 1000 }   # 毫秒
+  return [long][math]::Floor($d)
+}
+# 有变化返回 $true（包括文件被删掉）；读不了就留着下次再试，不会把半截文件当成数据
 function Read-State {
-  if (-not (Test-Path -LiteralPath $StatePath)) { $script:State = $null; return $false }
-  $t = (Get-Item -LiteralPath $StatePath).LastWriteTimeUtc
-  if ($t -eq $script:StateStamp) { return $false }
+  $t = $null
   try {
-    $script:State = (Get-Content -LiteralPath $StatePath -Raw -Encoding UTF8) | ConvertFrom-Json
-    $script:StateStamp = $t
+    if (-not (Test-Path -LiteralPath $StatePath)) {
+      $script:StateRetry = 0
+      if ($script:State -or $script:StateStamp -ne [datetime]::MinValue) { $script:State = $null; $script:StateStamp = [datetime]::MinValue; return $true }
+      return $false
+    }
+    $t = (Get-Item -LiteralPath $StatePath).LastWriteTimeUtc
+    if ($t -eq $script:StateStamp) { $script:StateRetry = 0; return $false }
+    $raw = [IO.File]::ReadAllText($StatePath, [Text.Encoding]::UTF8)
+    if (-not $raw.Trim()) { throw 'state.json 是空的（可能正在写）' }
+    $j = $raw | ConvertFrom-Json
+    if ($null -eq $j) { throw 'state.json 不是对象' }
+    $script:State = $j; $script:StateStamp = $t; $script:StateRetry = 0
     return $true
-  } catch { return $false }
+  } catch {
+    if ($t -and $t -ne $script:BadStamp) { $script:BadStamp = $t; $script:StateRetry = 8 } elseif ($script:StateRetry -gt 0) { $script:StateRetry-- }
+    return $false
+  }
 }
 $WindowNames = @{ five_hour = '5 小时'; seven_day = '7 天'; seven_day_opus = '7 天 · Opus'; seven_day_sonnet = '7 天 · Sonnet'; spend_limit = '花费上限' }
 $WindowOrder = @('five_hour', 'seven_day', 'seven_day_opus', 'seven_day_sonnet', 'spend_limit')
@@ -263,16 +293,22 @@ function Get-Windows {
   $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
   foreach ($k in $ordered) {
     $w = $script:State.rate_limits.$k
-    $used = [double]$w.used_percentage
-    $reset = $null; if ($w.resets_at) { $reset = [long]$w.resets_at }
+    if ($null -eq $w) { continue }
+    $used = ConvertTo-Num $w.used_percentage
+    if ($null -eq $used) { continue }   # 没有数字的窗口不显示（以前会被当成 0% 用掉、显示 100% 剩余）
+    $reset = ConvertTo-Epoch $w.resets_at
     if ($reset -and $reset -le $now) { $used = 0 }
     $label = $WindowNames[$k]; if (-not $label) { $label = $k }
-    $list += [pscustomobject]@{ key = $k; label = $label; remaining = [math]::Max(0, [math]::Min(100, 100 - $used)); reset = $reset }
+    $list += [pscustomobject]@{ key = $k; label = $label; remaining = [math]::Max(0.0, [math]::Min(100.0, 100.0 - $used)); reset = $reset }
   }
   return $list
 }
 function Get-MinRemaining { $ws = Get-Windows; if ($ws.Count -eq 0) { return 100 }; return ($ws | Measure-Object remaining -Minimum).Minimum }
-function Get-DataAgeSeconds { if (-not $script:State -or -not $script:State.captured_at) { return [double]::MaxValue }; return [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [long]$script:State.captured_at }
+function Get-DataAgeSeconds {
+  if (-not $script:State) { return [double]::MaxValue }
+  $at = ConvertTo-Epoch $script:State.captured_at; if (-not $at) { return [double]::MaxValue }
+  return [math]::Max(0, [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $at)   # 时钟往回拨时不出现负数
+}
 function Format-Reset($epoch) {
   if (-not $epoch) { return '' }
   $s = $epoch - [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
@@ -306,7 +342,14 @@ function Write-FileAtomic([string]$path, [string]$text) {
 }
 function Stop-Refresh($r) {
   if (-not $r) { return }
-  try { if (-not $r.proc.HasExited) { & taskkill.exe /T /F /PID $r.proc.Id 2>&1 | Out-Null } } catch {}
+  # 后台结束整棵进程树：不等它、不弹黑窗，界面不会卡一下
+  try {
+    if (-not $r.proc.HasExited) {
+      $k = New-Object Diagnostics.ProcessStartInfo (Join-Path $env:WINDIR 'System32\taskkill.exe')
+      $k.Arguments = "/T /F /PID $($r.proc.Id)"; $k.UseShellExecute = $false; $k.CreateNoWindow = $true
+      $kp = [Diagnostics.Process]::Start($k); if ($kp) { $kp.Dispose() }
+    }
+  } catch {}
   try { $r.proc.Dispose() } catch {}
 }
 function Find-ClaudeExe {
@@ -323,6 +366,7 @@ function Start-UsageRefresh([switch]$Manual) {
   if ($script:ClaudeExe -like '*.cmd') { $psi = New-Object Diagnostics.ProcessStartInfo ($env:ComSpec); $psi.Arguments = '/d /c ""' + $script:ClaudeExe + '" ' + $cliArgs + '"' }
   else { $psi = New-Object Diagnostics.ProcessStartInfo $script:ClaudeExe; $psi.Arguments = $cliArgs }
   $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.WorkingDirectory = $env:TEMP
+  $psi.EnvironmentVariables['QUOTA_BUBBLE_REFRESH'] = '1'   # 提醒转发器看到它就不把这次刷新当成「做完了」
   $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
   $psi.StandardOutputEncoding = [Text.Encoding]::UTF8; $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
   try { $proc = [Diagnostics.Process]::Start($psi) } catch { $script:RefreshNote = '刷新失败：启动 Claude Code 出错'; Write-Log 'refresh: start failed'; return }
@@ -333,7 +377,7 @@ function Start-UsageRefresh([switch]$Manual) {
 }
 function Convert-ResetText([string]$s) {
   if (-not $s) { return $null }
-  $t = ($s -replace '\(.*\)', '').Trim() -replace '(?i)(\d)\s*(am|pm)', '$1 $2'
+  $t = ($s -replace '\(.*?\)', '' -replace '(?i)^\s*(at|on)\s+', '').Trim().TrimEnd('.', '·', ',', ';').Trim() -replace '(?i)(\d)\s*(am|pm)', '$1 $2'
   $ci = [Globalization.CultureInfo]::InvariantCulture; $now = Get-Date
   foreach ($f in 'MMM d, h:mm tt', 'MMM d, h tt', 'MMM d h:mm tt', 'MMM d h tt', 'MMM d, yyyy, h:mm tt', 'MMM d, yyyy, h tt', 'h:mm tt', 'h tt', 'MMM d') {
     $dt = [datetime]::MinValue
@@ -358,7 +402,7 @@ function Finish-UsageRefresh {
   try { $j = $out | ConvertFrom-Json; $text = [string]$j.result } catch { $text = $out }
   $limits = [ordered]@{}
   foreach ($line in ($text -split "`r?`n")) {
-    if ($line -match '^\s*(.+?):\s*([\d.]+)%\s*used(.*)$') {
+    if ($line -match '^\s*(.+?):\s*<?\s*(\d+(?:\.\d+)?)\s*%\s*used(.*)$') {
       $name = $Matches[1]; $used = [double]$Matches[2]; $rest = $Matches[3]
       $key = if ($name -match '(?i)session') { 'five_hour' } elseif ($name -match '(?i)opus') { 'seven_day_opus' } elseif ($name -match '(?i)sonnet') { 'seven_day_sonnet' } elseif ($name -match '(?i)week') { 'seven_day' } else { ($name -replace '[^A-Za-z0-9]+', '_').Trim('_').ToLower() }
       $reset = $null; if ($rest -match '(?i)resets\s+(.+)$') { $reset = Convert-ResetText $Matches[1] }
@@ -367,14 +411,15 @@ function Finish-UsageRefresh {
   }
   if ($limits.Count -eq 0) { $script:RefreshNote = '刷新没拿到数字（可能没登录 Claude Code 套餐）'; Write-Log 'refresh: no usage lines'; return }
   foreach ($v in $limits.Values) { if ($v.used_percentage -lt 0 -or $v.used_percentage -gt 100) { $script:RefreshNote = '刷新结果看不懂，稍后再试'; Write-Log 'refresh: bad percentage'; return } }
-  # 期间 mod 写了更新的数据就不覆盖
-  [void](Read-State)
+  # 期间 mod 写了更新的数据就不覆盖（读到的新数据照常走一遍更新，别被这里悄悄吃掉）
+  if (Read-State) { On-NewState }
   $startedAt = ([DateTimeOffset]$r.at).ToUnixTimeSeconds()
-  if ($script:State -and $script:State.captured_at -and [long]$script:State.captured_at -gt $startedAt) { $script:RefreshNote = ''; return }
+  $cap = $null; if ($script:State) { $cap = ConvertTo-Epoch $script:State.captured_at }
+  if ($cap -and $cap -gt $startedAt) { $script:RefreshNote = ''; if ($script:Mode -eq 'quota') { Update-LiveTexts }; return }
   $state = [ordered]@{ version = 1; source = 'claude-usage-command'; captured_at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); rate_limits = $limits }
   Write-FileAtomic $StatePath ($state | ConvertTo-Json -Depth 5)
   $script:RefreshNote = ''
-  On-NewState
+  if (Read-State) { On-NewState }
   if ($script:Mode -eq 'quota') { Update-LiveTexts }
 }
 $RefreshTimer = New-Object Windows.Threading.DispatcherTimer
@@ -503,9 +548,11 @@ function Restore-DesktopPosition([switch]$Reset) {
   $wa = [Windows.SystemParameters]::WorkArea
   $b = Get-WorkBounds
   $cx = $script:Cfg.centerX; $by = $script:Cfg.bottomY
-  if ($Reset -or $null -eq $cx -or $null -eq $by -or $cx -lt $b[0] -or $cx -gt $b[2] -or $by -lt ($b[1] + 60) -or $by -gt ($b[3] + 10)) {
-    $cx = $wa.Right - 150; $by = $wa.Bottom - 8
-  }
+  $cx = ConvertTo-Num $cx; $by = ConvertTo-Num $by
+  $bad = $Reset -or $null -eq $cx -or $null -eq $by -or $cx -lt $b[0] -or $cx -gt $b[2] -or $by -lt ($b[1] + 60) -or $by -gt ($b[3] + 10)
+  # 拔掉副屏后，旧位置可能还在「虚拟屏幕」的外框里，但那里已经没有显示器了：落在真实屏幕外就放回主屏右下角
+  if (-not $bad) { try { $d = Get-Dpi; if (-not [QBNative]::IsOnScreen([int]($cx * $d), [int](($by - 20) * $d))) { $bad = $true } } catch {} }
+  if ($bad) { $cx = $wa.Right - 150; $by = $wa.Bottom - 8 }
   Set-Feet $cx $by
 }
 function Keep-FeetOnScreen {
@@ -558,7 +605,10 @@ function Apply-Placement {
 # 最小化、关到托盘（窗口被隐藏但进程还在）、窗口被关掉，她都跟着藏起来，窗口回来她再出来
 function Sync-HostVisibility {
   if ($script:Follower.HostShown) {
-    if (-not $win.IsVisible) { $win.Show(); $script:Follower.Sync() }
+    if (-not $win.IsVisible) {
+      $win.Show(); $script:Follower.Sync()
+      Invoke-Safe 'events-on-show' { Read-Events }   # 藏着时攒下的提醒，窗口一回来就提，不用等下一轮
+    }
     $script:HostState = 'attached'
   } else {
     if ($win.IsVisible) { Hide-Bubble; $win.Hide() }
@@ -570,13 +620,13 @@ $HostTimer.Interval = [TimeSpan]::FromMilliseconds(400)
 $script:HostTick = 0
 $HostTimer.Add_Tick({ Invoke-Safe 'host' {
   if ($script:Cfg.placement -ne 'claude') { return }
+  $before = $script:HostState
   if ($script:HostState -eq 'missing') {   # 还没找到 Claude 窗口：每 2 秒找一次（找窗口要遍历进程，别太勤）
     $script:HostTick = ($script:HostTick + 1) % 5
     if ($script:HostTick -eq 0) { Apply-Placement }
-    return
-  }
-  if (-not $script:Follower.Alive) { Apply-Placement; return }   # 窗口没了：重新找，找不到就是 missing
-  Sync-HostVisibility
+  } elseif (-not $script:Follower.Alive) { Apply-Placement }   # 窗口没了：重新找，找不到就是 missing
+  else { Sync-HostVisibility }
+  if ($before -ne $script:HostState -and $script:Ui) { Sync-Settings }   # 设置页里的状态说明马上跟着变，不等 20 秒
 } })
 
 # ---------- 气泡 ----------
@@ -593,9 +643,9 @@ function Add-Bar([double]$remaining) {
   $fill = New-Object Windows.Controls.Border; $fill.CornerRadius = 3.5; $fill.HorizontalAlignment = 'Left'; $fill.Width = 0
   $fill.Background = if ($remaining -gt 50) { $Good } elseif ($remaining -gt 20) { $Mid } else { $Low }
   [void]$g.Children.Add($bg); [void]$g.Children.Add($fill)
-  $g.Tag = @{ pct = $remaining; grown = $false }
+  $g.Tag = @{ pct = $remaining; grown = [bool]$script:NoGrow }   # 原地刷新数字时不再从 0 长一遍
   $g.Add_SizeChanged({ param($s, $e)
-    $w = [math]::Max(0, $e.NewSize.Width * [double]$s.Tag.pct / 100); $f = $s.Children[1]
+    $w = [math]::Max(0.0, $e.NewSize.Width * [double]$s.Tag.pct / 100); $f = $s.Children[1]
     if (-not $s.Tag.grown) { $s.Tag.grown = $true; Animate $f ([Windows.FrameworkElement]::WidthProperty) $w 560 'out' 0 }
     else { Set-Now $f ([Windows.FrameworkElement]::WidthProperty) $w }
   })
@@ -624,9 +674,10 @@ function Format-ResetLine($epoch) {
   $when = if ($at.Date -eq (Get-Date).Date) { $at.ToString('HH:mm') } elseif ($at.Date -eq (Get-Date).Date.AddDays(1)) { '明天 ' + $at.ToString('HH:mm') } else { $at.ToString('M月d日 HH:mm') }
   return "$(Format-Reset $epoch) · $when"
 }
+$script:NoGrow = $false
 function Build-Quota([string]$headline) {
-  [void](Read-State)
-  $XBubbleContent.Children.Clear(); $script:Live = @()
+  # 不在这里读 state.json：在这里读到的新数据会绕过 On-NewState（低额度提醒、表情、提示文字都不更新）
+  $XBubbleContent.Children.Clear(); $script:Live = @(); $script:AgeText = $null
   if ($headline) { Add-Text $headline $Low 13 $true 0; $XBubbleContent.Children[0].Margin = '0,0,0,8' }
   $ws = Get-Windows
   if ($ws.Count -eq 0) {
@@ -750,6 +801,7 @@ function Build-Notice($n) {
   if ($n.hint) { Add-Text $n.hint $Dim 11.5 $false 6 }
 }
 function Show-Notice($n) {
+  if (-not $n.at) { $n.at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
   $script:PendingNotice = $n
   Show-Bubble 'notice'
   if ($n.kind -eq 'ask' -or $n.kind -eq 'wait') {
@@ -759,18 +811,8 @@ function Show-Notice($n) {
   } else { Play-Sound 'done' }
 }
 $NoticeRank = @{ ask = 3; wait = 2; done = 1 }
-function Read-Events {
-  if (-not $win.IsVisible) { return }   # Claude 窗口没显示时先不消费，等能看见了再提（太旧的会被丢掉）
-  $files = @(Get-ChildItem -LiteralPath $EventDir -ErrorAction SilentlyContinue | Sort-Object Name)
-  if ($files.Count -eq 0) { return }
-  $best = $null
-  foreach ($f in $files) {
-    if ($f.Extension -eq '.tmp') { if (((Get-Date) - $f.LastWriteTime).TotalMinutes -gt 1) { try { Remove-Item -LiteralPath $f.FullName -Force } catch {} }; continue }
-    $ev = $null
-    try { $ev = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch {}
-    try { Remove-Item -LiteralPath $f.FullName -Force } catch {}
-    if (-not $ev -or -not $ev.at) { continue }
-    if (([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [long]$ev.at) -gt 120) { continue }
+$script:EventRetry = $false
+function Convert-Event($ev) {
     $where = [string]$ev.project
     $n = $null
     if ($ev.kind -eq 'stop') {
@@ -783,15 +825,53 @@ function Read-Events {
         $n = @{ kind = 'wait'; where = $where; text = '我说完了，轮到你啦'; hint = '点气泡切回 Claude 继续聊' }
       }
     }
-    if ($n -and (-not $best -or $NoticeRank[$n.kind] -ge $NoticeRank[$best.kind])) { $best = $n }   # 同一批里「要批准」优先
+    return $n
+}
+function Test-NoticeBetter($a, $b) {   # $a 是否比 $b 更该显示：先看重要程度，一样重要就看谁更新
+  if (-not $b) { return $true }
+  $ra = $NoticeRank[$a.kind]; $rb = $NoticeRank[$b.kind]
+  if ($ra -ne $rb) { return ($ra -gt $rb) }
+  return ([long]$a.at -ge [long]$b.at)
+}
+function Read-Events {
+  if (-not $win.IsVisible) { return }   # Claude 窗口没显示时先不消费，等能看见了再提（太旧的会被丢掉）
+  $script:EventRetry = $false
+  $files = @(Get-ChildItem -LiteralPath $EventDir -File -ErrorAction SilentlyContinue | Sort-Object Name)
+  if ($files.Count -eq 0) { return }
+  $nowS = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  $latest = @{}   # 同一个项目只看最新一条：先「要批准」、后「做完了」，说明已经批过了，不该再显示旧的「要批准」
+  foreach ($f in $files) {
+    $stale = ((Get-Date).ToUniversalTime() - $f.LastWriteTimeUtc).TotalSeconds -gt 150
+    if ($f.Extension -ne '.json') { if ($stale) { try { Remove-Item -LiteralPath $f.FullName -Force } catch {} }; continue }   # 写了一半的 .tmp
+    if ($stale) { try { Remove-Item -LiteralPath $f.FullName -Force } catch {}; continue }
+    $raw = $null
+    try { $raw = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8) } catch { $script:EventRetry = $true; continue }   # 被占用：留着下一轮再读，不丢
+    try { Remove-Item -LiteralPath $f.FullName -Force } catch {}
+    $ev = $null
+    try { $ev = $raw | ConvertFrom-Json } catch {}
+    if (-not $ev) { continue }
+    $at = ConvertTo-Epoch $ev.at
+    if (-not $at -or ($nowS - $at) -gt 120 -or ($at - $nowS) -gt 300) { continue }
+    $n = Convert-Event $ev
+    if (-not $n) { continue }
+    $n.at = $at
+    $key = [string]$n.where
+    if (-not $latest.ContainsKey($key) -or $at -ge [long]$latest[$key].at) { $latest[$key] = $n }
   }
-  if ($best) {
-    if ($script:Mode -eq 'notice' -and $NoticeRank[$script:PendingNotice.kind] -gt $NoticeRank[$best.kind]) { return }   # 正在显示更重要的提醒，别被盖掉
-    $script:LastTouch = Get-Date; Show-Notice $best
+  $best = $null
+  foreach ($n in $latest.Values) { if (Test-NoticeBetter $n $best) { $best = $n } }   # 不同项目之间「要批准」优先
+  if (-not $best) { return }
+  $cur = $script:PendingNotice
+  if ($script:Mode -eq 'notice' -and $cur) {
+    # 正在显示的提醒有没有被同一个项目的新事件取代
+    $follow = $latest[[string]$cur.where]
+    $superseded = $follow -and [long]$follow.at -ge [long]$cur.at
+    if (-not $superseded -and $NoticeRank[$cur.kind] -gt $NoticeRank[$best.kind]) { return }   # 正在显示更重要的提醒，别被别的项目盖掉
   }
+  $script:LastTouch = Get-Date; Show-Notice $best
 }
 $EventTimer = New-Object Windows.Threading.DispatcherTimer
-$EventTimer.Interval = [TimeSpan]::FromMilliseconds(800)
+$EventTimer.Interval = [TimeSpan]::FromMilliseconds(800)   # 文件监视可用时改成 2 秒的兜底
 $EventTimer.Add_Tick({ Invoke-Safe 'events' { Read-Events } })
 
 function Pick-QuoteGroup {
@@ -1142,31 +1222,76 @@ function Open-Settings {
 
 # ---------- 定时：读数据、自动冒泡、找 Claude 窗口 ----------
 $Poll = New-Object Windows.Threading.DispatcherTimer
-$Poll.Interval = [TimeSpan]::FromSeconds(3)
+$Poll.Interval = [TimeSpan]::FromSeconds(3)   # 兜底：文件监视漏了事件也能在 3 秒内跟上
 $Poll.Add_Tick({ Invoke-Safe 'poll' { if (Read-State) { On-NewState } } })
+# 文件一变就知道：额度数据和提醒都在几百毫秒内显示，不用等 3 秒 / 0.8 秒的轮询
+# （监视器只在后台线程里数「变了几次」，真正读文件仍在界面线程上，不会有并发问题）
+$script:StateWatch = $null; $script:EventWatch = $null
+$script:SeenStateVer = 0; $script:SeenEventVer = 0
+function Start-Watchers {
+  try { $script:StateWatch = New-Object QBWatch $AppHome, 'state.json'; if (-not $script:StateWatch.Ok) { $script:StateWatch.Dispose(); $script:StateWatch = $null } } catch { $script:StateWatch = $null; Write-Log "state watcher unavailable: $($_.Exception.Message)" }
+  try { $script:EventWatch = New-Object QBWatch $EventDir, '*'; if (-not $script:EventWatch.Ok) { $script:EventWatch.Dispose(); $script:EventWatch = $null } } catch { $script:EventWatch = $null; Write-Log "event watcher unavailable: $($_.Exception.Message)" }
+  if ($script:EventWatch) { $EventTimer.Interval = [TimeSpan]::FromSeconds(2) }
+}
+function Stop-Watchers { foreach ($w in @($script:StateWatch, $script:EventWatch)) { if ($w) { try { $w.Dispose() } catch {} } }; $script:StateWatch = $null; $script:EventWatch = $null }
+$FastTimer = New-Object Windows.Threading.DispatcherTimer
+$FastTimer.Interval = [TimeSpan]::FromMilliseconds(150)
+$FastTimer.Add_Tick({
+  Invoke-Safe 'fast-state' {
+    $v = if ($script:StateWatch) { $script:StateWatch.Version } else { $script:SeenStateVer }
+    if ($v -ne $script:SeenStateVer -or $script:StateRetry -gt 0) { $script:SeenStateVer = $v; if (Read-State) { On-NewState } }
+  }
+  Invoke-Safe 'fast-events' {
+    $v = if ($script:EventWatch) { $script:EventWatch.Version } else { $script:SeenEventVer }
+    if ($v -ne $script:SeenEventVer -or $script:EventRetry) { $script:SeenEventVer = $v; Read-Events }
+  }
+})
+$script:LastSig = $null
+# 低额度提醒用「回差」：降到阈值以下提醒一次，之后要回到阈值 +5% 以上（比如重置）才会再提醒。
+# 以前按「窗口 + 重置时间」去重，mod 和 /usage 给的重置时间差几秒就会重复提醒；没有重置时间时又永远不再提醒。
+function Get-WarnedSet {
+  $set = @{}
+  foreach ($p in ([string]$script:Cfg.warnedKey -split ',')) { $k = ($p -split ':')[0].Trim(); if ($k) { $set[$k] = $true } }   # 兼容旧格式 five_hour:1764...
+  return $set
+}
+function Get-StateSignature($ws) { return ((@($ws) | ForEach-Object { '{0}={1:0.#}@{2}' -f $_.key, $_.remaining, $_.reset }) -join ';') }
+# 额度气泡开着时原地换数字：不重新弹、不重置自动收起的计时、进度条不从 0 重长
+function Update-QuotaInPlace {
+  if ($script:Mode -ne 'quota') { return }
+  $script:NoGrow = $true
+  try { Build-Quota $script:PendingArg; Fit-BubbleX } finally { $script:NoGrow = $false }
+}
 function On-NewState {
-  [void](Read-State)
-    Update-Tooltip
-    $ws = Get-Windows
-    $five = $ws | Where-Object { $_.key -eq 'five_hour' } | Select-Object -First 1
-    $justReset = $false
-    if ($five) { $used = 100 - $five.remaining; if ($null -ne $script:PrevFiveUsed -and $script:PrevFiveUsed -ge 30 -and $used -lt 10) { $justReset = $true }; $script:PrevFiveUsed = $used }
-    if ($script:Mode -eq 'quota') { Show-Bubble 'quota' }
-    $warn = [double]$script:Cfg.lowWarnPercent
-    $warned = $false
-    if ($warn -gt 0) {
-      foreach ($w in $ws) {
-        $key = "$($w.key):$($w.reset)"
-        if ($w.remaining -le $warn -and $script:Cfg.warnedKey -ne $key) {
-          $script:Cfg.warnedKey = $key; Save-Config
-          Show-Bubble 'quota' ("{0}额度只剩 {1}% 了" -f $w.label, [math]::Round($w.remaining))
-          Play-Shake; Play-Sound 'warn'; $warned = $true
-          break
-        }
+  Update-Tooltip
+  $ws = @(Get-Windows)
+  $sig = Get-StateSignature $ws
+  if ($sig -eq $script:LastSig) {   # 只是更新了时间（mod 每次请求都会写一遍），数字没变：刷新「几分钟前」就够了
+    if ($script:Mode -eq 'quota') { Update-LiveTexts }
+    return
+  }
+  $script:LastSig = $sig
+  $five = $ws | Where-Object { $_.key -eq 'five_hour' } | Select-Object -First 1
+  $justReset = $false
+  if ($five) { $used = 100 - $five.remaining; if ($null -ne $script:PrevFiveUsed -and $script:PrevFiveUsed -ge 30 -and $used -lt 10) { $justReset = $true }; $script:PrevFiveUsed = $used }
+  Update-QuotaInPlace
+  $warn = [double]$script:Cfg.lowWarnPercent
+  $set = Get-WarnedSet; $before = (@($set.Keys) | Sort-Object) -join ','
+  $warned = $false
+  $fresh = (Get-DataAgeSeconds) -lt 3600   # 很旧的数据不拿来吓人
+  $busy = $script:Mode -eq 'notice' -and $script:PendingNotice -and @('ask', 'wait') -contains $script:PendingNotice.kind   # 正在等你批准时，不拿额度提醒盖掉它
+  foreach ($w in $ws) {
+    if ($warn -gt 0 -and $w.remaining -le $warn) {
+      if (-not $set.ContainsKey($w.key) -and -not $warned -and $fresh -and -not $busy) {
+        $set[$w.key] = $true; $warned = $true
+        Show-Bubble 'quota' ("{0}额度只剩 {1}% 了" -f $w.label, [math]::Round($w.remaining))
+        Play-Shake; Play-Sound 'warn'
       }
-    }
-    if (-not $warned -and $justReset -and $script:Mode -eq 'hidden') { Show-Bubble 'quote' (Get-Quote 'reset') }
-    if (-not $script:Transient) { Update-Expression }
+    } elseif ($w.remaining -gt [math]::Min(100.0, $warn + 5)) { [void]$set.Remove($w.key) }
+  }
+  $after = (@($set.Keys) | Sort-Object) -join ','
+  if ($after -ne $before) { $script:Cfg.warnedKey = $after; Save-ConfigSoon }
+  if (-not $warned -and $justReset -and $script:Mode -eq 'hidden') { Show-Bubble 'quote' (Get-Quote 'reset') }
+  if (-not $script:Transient) { Update-Expression }
 }
 $Slow = New-Object Windows.Threading.DispatcherTimer
 $Slow.Interval = [TimeSpan]::FromSeconds(20)
@@ -1175,7 +1300,9 @@ $Slow.Add_Tick({ Invoke-Safe 'slow' {
   if ($script:Cfg.placement -eq 'claude' -and $script:HostState -eq 'missing') { Apply-Placement }
   if ($script:Ui) { Sync-Settings }
   if (-not $script:Transient) { Update-Expression }
-  if ([bool]$script:Cfg.autoRefresh -and ((Get-Date) - $script:LastRefreshAt).TotalMinutes -ge [double]$script:Cfg.refreshMinutes) { Start-UsageRefresh }
+  # 数据本来就够新（刚用过 Claude Code，mod 已经写过）就不再起一个 Claude Code 进程去问
+  $mins = [double]$script:Cfg.refreshMinutes
+  if ([bool]$script:Cfg.autoRefresh -and ((Get-Date) - $script:LastRefreshAt).TotalMinutes -ge $mins -and (Get-DataAgeSeconds) -ge ($mins * 60 - 15)) { Start-UsageRefresh }
   $quiet = [bool]$script:Cfg.quietNight -and ((Get-Date).Hour -ge 1) -and ((Get-Date).Hour -lt 6)
   if ([bool]$script:Cfg.autoQuote -and -not $quiet -and $script:Mode -eq 'hidden' -and $win.IsVisible) {
     if (((Get-Date) - $script:LastBubbleAt).TotalMinutes -ge [double]$script:Cfg.autoQuoteMinutes) { Show-Bubble 'quote' (Get-Quote (Pick-QuoteGroup)) }
@@ -1193,13 +1320,15 @@ $win.Add_Loaded({
     Migrate-Character; Select-Character
     $XBubbleSize.ScaleX = [double]$script:Cfg.bubbleScale; $XBubbleSize.ScaleY = [double]$script:Cfg.bubbleScale
     Update-Canvas; Update-Expression
-    Load-Sounds; [void](Read-State); Update-Tooltip
+    Load-Sounds; [void](Read-State); Update-Tooltip; $script:LastSig = Get-StateSignature (Get-Windows)
     $five = Get-Windows | Where-Object { $_.key -eq 'five_hour' } | Select-Object -First 1; if ($five) { $script:PrevFiveUsed = 100 - $five.remaining }
     Restore-DesktopPosition; Apply-Placement
-    Sync-NotifyFlags; Start-Breathing; $Poll.Start(); $Slow.Start(); $HostTimer.Start(); $LiveTimer.Start(); $EventTimer.Start(); if ([bool]$script:Cfg.autoRefresh) { Start-UsageRefresh }; Write-Log 'widget started (v0.4.4)'
+    Sync-NotifyFlags; Start-Breathing; Start-Watchers; $Poll.Start(); $FastTimer.Start(); $Slow.Start(); $HostTimer.Start(); $LiveTimer.Start(); $EventTimer.Start()
+    if ([bool]$script:Cfg.autoRefresh -and (Get-DataAgeSeconds) -gt 60) { Start-UsageRefresh }
+    Write-Log "widget started (v0.4.5, watch: state=$([bool]$script:StateWatch) events=$([bool]$script:EventWatch))"
   }
 })
-$win.Add_Closed({ try { Save-Position } catch {}; foreach ($t in @($Poll, $Slow, $HostTimer, $LiveTimer, $EventTimer, $RefreshTimer, $HideTimer, $SaveTimer)) { try { $t.Stop() } catch {} }; Stop-Refresh $script:Refresh; $script:Refresh = $null; Close-Sounds; if ($script:Follower) { $script:Follower.Dispose() }; if ($script:Ui) { $script:Ui.Win.Close() }; try { $script:Mutex.ReleaseMutex() } catch {}; Write-Log 'widget closed' })
+$win.Add_Closed({ try { Save-Position } catch {}; foreach ($t in @($Poll, $FastTimer, $Slow, $HostTimer, $LiveTimer, $EventTimer, $RefreshTimer, $HideTimer, $SaveTimer)) { try { $t.Stop() } catch {} }; Stop-Watchers; Stop-Refresh $script:Refresh; $script:Refresh = $null; Close-Sounds; if ($script:Follower) { $script:Follower.Dispose() }; if ($script:Ui) { $script:Ui.Win.Close() }; try { $script:Mutex.ReleaseMutex() } catch {}; Write-Log 'widget closed' })
 
 $ErrorActionPreference = 'Continue'
 try {

@@ -3,7 +3,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.IO;
 using System.Text;
+using System.Threading;
 
 public static class QBNative {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
@@ -19,6 +21,14 @@ public static class QBNative {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
+
+  // 这个点（物理像素）是否落在某块真实的显示器上；拔掉副屏后旧坐标可能落在「空地」里
+  public static bool IsOnScreen(int x, int y) {
+    POINT p; p.X = x; p.Y = y;
+    return MonitorFromPoint(p, 0) != IntPtr.Zero;   // MONITOR_DEFAULTTONULL
+  }
 
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
@@ -127,4 +137,40 @@ public sealed class QBFollower : IDisposable {
     if (hwnd == Host && idObject == 0) Sync();
   }
   public void Dispose() { Unhook(); }
+}
+
+// 监视一个文件夹里的文件变化，只在后台线程里把计数加一；界面线程的定时器看到计数变了再去读文件。
+// 这样数据和提醒能在几百毫秒内显示，又不用在后台线程里碰 PowerShell 或界面。
+public sealed class QBWatch : IDisposable {
+  FileSystemWatcher w;
+  int version;
+  public bool Ok { get; private set; }
+  public int Version { get { return Thread.VolatileRead(ref version); } }
+
+  public QBWatch(string dir, string filter) {
+    try {
+      Directory.CreateDirectory(dir);
+      w = new FileSystemWatcher(dir, filter);
+      w.IncludeSubdirectories = false;
+      w.NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size;
+      w.InternalBufferSize = 32768;
+      w.Changed += OnChange; w.Created += OnChange; w.Deleted += OnChange;
+      w.Renamed += OnRename;
+      w.Error += OnError;                       // 缓冲区溢出等：也算「变了」，让界面线程整体重读一次
+      w.EnableRaisingEvents = true;
+      Ok = true;
+    } catch {
+      Ok = false;
+      if (w != null) { try { w.Dispose(); } catch { } w = null; }
+    }
+  }
+  void Bump() { Interlocked.Increment(ref version); }
+  void OnChange(object s, FileSystemEventArgs e) { Bump(); }
+  void OnRename(object s, RenamedEventArgs e) { Bump(); }
+  void OnError(object s, ErrorEventArgs e) { Bump(); }
+  public void Dispose() {
+    if (w == null) return;
+    try { w.EnableRaisingEvents = false; } catch { }
+    w.Dispose(); w = null;
+  }
 }

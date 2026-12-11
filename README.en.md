@@ -10,7 +10,7 @@ A little character that sits in the corner of your Windows desktop and shows **h
 
 ## Features
 
-- **Quota at a glance**: click the character to see the remaining percentage of your 5-hour and 7-day limits and when they reset; refreshes every 5 minutes by default
+- **Quota at a glance**: click the character to see the remaining percentage of your 5-hour and 7-day limits and when they reset; refreshes every 5 minutes by default (skipped while the data is still fresh from Claude Code)
 - **Poke her**: click again while a bubble is open and she says something; poke rapidly and she switches to her "stop poking me" lines
 - **Notifications**: an amber bubble when Claude Code asks for permission, a green one when a reply is done, each with its own sound
 - **Small talk**: says something every now and then, picked by situation (late night, low quota, weekend…); quotes are editable in Settings
